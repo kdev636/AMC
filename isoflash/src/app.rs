@@ -17,8 +17,6 @@ use crate::recent;
 use crate::theme::{self as t, Kind};
 use crate::writer::{self, Event};
 
-/// Space between the three step cards, where the animated connector is drawn.
-const GAP: f32 = 44.0;
 const TITLE_HEIGHT: f32 = 40.0;
 const DRIVE_SCAN_EVERY: Duration = Duration::from_secs(2);
 const SPEED_SAMPLES: usize = 90;
@@ -121,6 +119,7 @@ pub struct App {
     expected_sha256: String,
     checksum_autofilled: bool,
     show_large: bool,
+    show_targets: bool,
 
     drives: Vec<Drive>,
     drives_error: Option<String>,
@@ -154,6 +153,7 @@ impl App {
             expected_sha256: String::new(),
             checksum_autofilled: false,
             show_large: false,
+            show_targets: false,
             drives: Vec::new(),
             drives_error: None,
             selected: None,
@@ -174,7 +174,7 @@ impl App {
             app.refresh_drives();
         }
 
-        if matches!(screen, Some("ready" | "confirm" | "writing" | "verify" | "done" | "failed")) {
+        if matches!(screen, Some("ready" | "targets" | "confirm" | "writing" | "verify" | "done" | "failed")) {
             app.set_demo_image();
             app.selected = app
                 .drives
@@ -183,6 +183,7 @@ impl App {
                 .map(|d| d.path.clone());
         }
         match screen {
+            Some("targets") => app.show_targets = true,
             Some("confirm") => {
                 app.mode = Mode::Confirm;
                 app.confirm_text = app.selected_drive().map(|d| d.name.clone()).unwrap_or_default();
@@ -571,31 +572,63 @@ impl App {
 
     fn body(&mut self, ui: &mut egui::Ui) {
         let width = ui.available_width();
-        let height = ui.available_height().max(360.0);
+        let height = ui.available_height().max(420.0);
         let (outer, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-        let card_w = (width - 2.0 * GAP) / 3.0;
-        let rects: Vec<Rect> = (0..3)
-            .map(|i| Rect::from_min_size(outer.min + Vec2::new(i as f32 * (card_w + GAP), 0.0), Vec2::new(card_w, height)))
-            .collect();
+        let col_w = width / 3.0;
+        let icon_cy = outer.top() + ICON_HALF + 36.0;
+        let center = |i: usize| Pos2::new(outer.left() + col_w * (i as f32 + 0.5), icon_cy);
+        let column = |i: usize| {
+            Rect::from_min_max(
+                Pos2::new(outer.left() + col_w * i as f32 + 14.0, icon_cy + ICON_HALF + 28.0),
+                Pos2::new(outer.left() + col_w * (i as f32 + 1.0) - 14.0, outer.bottom()),
+            )
+        };
 
         let image_ready = self.image_size.is_some();
         let drive_ready = self.selected_drive().is_some();
-        connector(ui, Rect::from_min_max(rects[0].right_top(), rects[1].left_bottom()), image_ready);
-        connector(ui, Rect::from_min_max(rects[1].right_top(), rects[2].left_bottom()), image_ready && drive_ready);
+        let ready = self.ready();
 
-        t::paint_card(ui, rects[0], "card-image", |ui| self.image_card(ui));
-        t::paint_card(ui, rects[1], "card-drive", |ui| self.drive_card(ui));
-        t::paint_card(ui, rects[2], "card-action", |ui| self.action_card(ui));
+        let painter = ui.painter_at(outer);
+        let connect = |from: usize, on: bool| {
+            let (a, b) = (center(from), center(from + 1));
+            let color = if on { t::text() } else { t::stroke() };
+            painter.line_segment(
+                [Pos2::new(a.x + ICON_HALF + 16.0, a.y), Pos2::new(b.x - ICON_HALF - 16.0, b.y)],
+                Stroke::new(2.0, color),
+            );
+        };
+        connect(0, image_ready);
+        connect(1, image_ready && drive_ready);
+        icon_hex_plus(&painter, center(0), if image_ready { t::text() } else { t::text3() });
+        icon_drive(&painter, center(1), if drive_ready { t::text() } else { t::text3() });
+        icon_bolt(&painter, center(2), if ready { t::accent() } else { t::text3() });
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(column(0)), |ui| {
+            ui.vertical_centered(|ui| self.image_column(ui));
+        });
+        ui.scope_builder(egui::UiBuilder::new().max_rect(column(1)), |ui| {
+            ui.vertical_centered(|ui| self.drive_column(ui));
+        });
+        ui.scope_builder(egui::UiBuilder::new().max_rect(column(2)), |ui| {
+            ui.vertical_centered(|ui| self.action_card(ui));
+        });
     }
 
-    fn image_card(&mut self, ui: &mut egui::Ui) {
-        step_header(ui, "1", "Image", "Choose what to write");
-        ui.add_space(10.0);
-
-        let hovering_file = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-        if self.image_size.is_some() && !hovering_file {
-            self.image_summary(ui);
+    fn image_column(&mut self, ui: &mut egui::Ui) {
+        if self.image_size.is_some() {
+            let name = Path::new(&self.image_path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            ui.add(egui::Label::new(t::label_strong(&name)).truncate());
+            let format = self.compression.map(|c| c.label()).unwrap_or("Disk image");
+            ui.label(t::caption(&format!("{} · {}", human_size(self.image_size.unwrap_or(0)), format)));
+            ui.add_space(4.0);
+            if ui.link(rich_size("Remove", t::accent(), 14.0)).clicked() {
+                self.clear_image();
+            }
         } else {
+            let hovering_file = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
             self.drop_zone(ui, hovering_file);
         }
 
@@ -616,30 +649,49 @@ impl App {
         ui.label(rich_size(note, color, 12.0));
     }
 
-    fn image_summary(&mut self, ui: &mut egui::Ui) {
-        let name = Path::new(&self.image_path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        ui.horizontal(|ui| {
-            file_glyph(ui);
-            ui.vertical(|ui| {
-                ui.add(egui::Label::new(t::label_strong(&name)).truncate());
-                let format = self.compression.map(|c| c.label()).unwrap_or("Disk image");
-                ui.label(t::caption(&format!("{} · {}", human_size(self.image_size.unwrap_or(0)), format)));
+    fn drive_column(&mut self, ui: &mut egui::Ui) {
+        match self.selected_drive().cloned() {
+            Some(drive) => {
+                ui.add(egui::Label::new(t::label_strong(&drive.display_name())).truncate());
+                ui.label(t::caption(&format!("{} · {}", human_size(drive.size), drive.path)));
+                if !self.drive_fits() {
+                    ui.label(rich_size("Too small for this image", t::danger(), 12.5));
+                }
+            }
+            None => {
+                ui.label(t::label_strong("No drive selected"));
+                ui.label(t::caption("Plug in a USB drive, then choose it."));
+            }
+        }
+        ui.add_space(14.0);
+        let label = if self.selected_drive().is_some() { "Change target" } else { "Select target" };
+        if pill(ui, label, true, true, 230.0).clicked() {
+            self.show_targets = true;
+        }
+    }
+
+    fn target_window(&mut self, ctx: &Context) {
+        let mut open = true;
+        egui::Window::new("Select target")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size([460.0, 440.0])
+            .show(ctx, |ui| {
+                ui.label(t::caption("Choose the USB drive to erase. The system disk is never listed."));
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| self.drive_list(ui));
+                ui.add_space(8.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if pill(ui, "Done", true, true, 120.0).clicked() {
+                        self.show_targets = false;
+                    }
+                });
             });
-        });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if self.image_checksum().is_some() {
-                t::chip(ui, "Checksum set", t::success_soft(), t::success());
-            } else {
-                t::chip(ui, "No checksum", t::card_hover(), t::text2());
-            }
-            if t::button(ui, "Change", Kind::Subtle, true, Vec2::new(0.0, 26.0)).clicked() {
-                self.clear_image();
-            }
-        });
+        if !open {
+            self.show_targets = false;
+        }
     }
 
     fn drop_zone(&mut self, ui: &mut egui::Ui, hovering_file: bool) {
@@ -692,9 +744,7 @@ impl App {
         }
     }
 
-    fn drive_card(&mut self, ui: &mut egui::Ui) {
-        step_header(ui, "2", "Drive", "Pick the USB drive to erase");
-        ui.add_space(10.0);
+    fn drive_list(&mut self, ui: &mut egui::Ui) {
 
         if let Some(err) = self.drives_error.clone() {
             ui.label(rich_size(&err, t::danger(), 12.5));
@@ -724,6 +774,7 @@ impl App {
             if drive_row(ui, drive, selected, fits).clicked() && fits {
                 self.selected = Some(drive.path.clone());
                 self.confirm_error = None;
+                self.show_targets = false;
             }
             ui.add_space(6.0);
         }
@@ -746,41 +797,14 @@ impl App {
         match &self.mode {
             Mode::Working(_) => self.progress_panel(ui),
             Mode::Done(_) => self.result_panel(ui),
-            _ => self.flash_panel(ui),
+            _ => self.flash_column(ui),
         }
     }
 
-    fn flash_panel(&mut self, ui: &mut egui::Ui) {
-        step_header(ui, "3", "Flash", "Write the image, then check it");
-        ui.add_space(12.0);
-
-        let image_name = Path::new(&self.image_path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "No image".into());
-        let drive_name = self
-            .selected_drive()
-            .map(|d| format!("{} · {}", d.display_name(), d.path))
-            .unwrap_or_else(|| "No drive".into());
-        summary_line(ui, "Image", &image_name, self.image_size.is_some());
-        summary_line(ui, "Drive", &drive_name, self.selected_drive().is_some());
-        if self.image_size.is_some() && self.selected_drive().is_some() && !self.drive_fits() {
-            ui.label(rich_size("The drive is smaller than the image.", t::danger(), 12.5));
-        }
-
-        ui.add_space(14.0);
+    fn flash_column(&mut self, ui: &mut egui::Ui) {
         let enabled = self.ready();
-        if t::button(ui, "Flash!", Kind::Primary, enabled, Vec2::new(ui.available_width(), 46.0)).clicked() {
-            self.open_confirm();
-        }
-        ui.add_space(8.0);
-        let verify_enabled = self.image_size.is_some() && self.selected_drive().is_some();
-        if t::button(ui, "Verify drive only", Kind::Secondary, verify_enabled, Vec2::new(ui.available_width(), 36.0)).clicked() {
-            self.start_verify();
-        }
-        ui.add_space(10.0);
         let hint = if enabled {
-            "Press Enter or Flash! to continue. You confirm before anything is erased."
+            "You confirm before anything is erased."
         } else if self.image_size.is_none() {
             "Start by choosing an image."
         } else if self.selected_drive().is_none() {
@@ -788,7 +812,17 @@ impl App {
         } else {
             "Fix the checksum field to continue."
         };
+        ui.label(t::label_strong(if enabled { "Ready to flash" } else { "Not ready yet" }));
         ui.label(t::caption(hint));
+        ui.add_space(14.0);
+        if pill(ui, "Flash!", true, enabled, 230.0).clicked() {
+            self.open_confirm();
+        }
+        ui.add_space(10.0);
+        let verify_enabled = self.image_size.is_some() && self.selected_drive().is_some();
+        if pill(ui, "Verify drive only", false, verify_enabled, 230.0).clicked() {
+            self.start_verify();
+        }
     }
 
     fn progress_panel(&mut self, ui: &mut egui::Ui) {
@@ -1062,7 +1096,7 @@ impl eframe::App for App {
 
         egui::Panel::top("titlebar")
             .exact_size(TITLE_HEIGHT)
-            .frame(egui::Frame::new().fill(t::mica()))
+            .frame(egui::Frame::new().fill(t::stage()))
             .show(ui, |ui| {
                 if self.titlebar(ui) {
                     t::set_dark(!t::is_dark());
@@ -1071,13 +1105,14 @@ impl eframe::App for App {
             });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(t::mica()).inner_margin(egui::Margin::symmetric(28, 12)))
+            .frame(egui::Frame::new().fill(t::stage()).inner_margin(egui::Margin::symmetric(28, 12)))
             .show(ui, |ui| {
-                ui.label(t::heading("Write an image to a USB drive"));
-                ui.add_space(8.0);
                 self.body(ui);
             });
 
+        if matches!(self.mode, Mode::Idle) && self.show_targets {
+            self.target_window(&ctx);
+        }
         if matches!(self.mode, Mode::Confirm) {
             self.confirm_dialog(&ctx);
         }
@@ -1085,27 +1120,68 @@ impl eframe::App for App {
     }
 }
 
-/// Animated connector between two cards: a line with a flowing highlight once the source is set.
-fn connector(ui: &mut egui::Ui, rect: Rect, active: bool) {
+const ICON_HALF: f32 = 32.0;
+
+/// Rounded pill button in the Etcher style: accent when primary, flat when secondary, grey when disabled.
+fn pill(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool, width: f32) -> egui::Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 44.0), sense);
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("pill"), response.hovered() && enabled, 0.12);
+    let fill = if !enabled {
+        t::card_hover()
+    } else if primary {
+        t::lerp_color(t::accent(), t::accent_hover(), hover)
+    } else {
+        t::lerp_color(t::card(), t::card_hover(), hover)
+    };
+    let fg = if !enabled {
+        t::text3()
+    } else if primary {
+        t::on_accent()
+    } else {
+        t::text()
+    };
     let painter = ui.painter_at(rect);
-    let y = rect.center().y;
-    let x0 = rect.left() + 6.0;
-    let x1 = rect.right() - 6.0;
-    painter.line_segment([Pos2::new(x0, y), Pos2::new(x1, y)], Stroke::new(2.0, t::stroke()));
-    if active {
-        let time = ui.input(|i| i.time) as f32;
-        for k in 0..3 {
-            let f = (time * 0.9 + k as f32 / 3.0) % 1.0;
-            let x = x0 + (x1 - x0) * f;
-            let alpha = (1.0 - (f - 0.5).abs() * 2.0).clamp(0.0, 1.0);
-            painter.circle_filled(Pos2::new(x, y), 3.5, t::accent().gamma_multiply(alpha));
-        }
-        ui.ctx().request_repaint();
-    }
-    let arrow = if active { t::accent() } else { t::text3() };
+    painter.rect_filled(rect, CornerRadius::same(22), fill);
+    painter.text(rect.center(), Align2::CENTER_CENTER, label, FontId::new(15.0, t::medium()), fg);
+    response
+}
+
+/// Hexagon with a plus sign, for the image step.
+fn icon_hex_plus(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let points: Vec<Pos2> = (0..6)
+        .map(|k| {
+            let a = std::f32::consts::FRAC_PI_6 + std::f32::consts::FRAC_PI_3 * k as f32;
+            c + Vec2::new(a.cos(), a.sin()) * ICON_HALF
+        })
+        .collect();
+    painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+    let cut = t::stage();
+    let arm = ICON_HALF * 0.5;
+    painter.rect_filled(Rect::from_center_size(c, Vec2::new(arm * 2.0, 7.0)), CornerRadius::same(2), cut);
+    painter.rect_filled(Rect::from_center_size(c, Vec2::new(7.0, arm * 2.0)), CornerRadius::same(2), cut);
+}
+
+/// Flat drive with an activity slot, for the target step.
+fn icon_drive(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let body = Rect::from_center_size(c, Vec2::new(60.0, 40.0));
+    painter.rect_filled(body, CornerRadius::same(7), color);
+    let slot = Rect::from_center_size(Pos2::new(c.x, c.y + 6.0), Vec2::new(36.0, 6.0));
+    painter.rect_filled(slot, CornerRadius::same(3), t::stage());
+    painter.circle_filled(Pos2::new(body.left() + 10.0, body.top() + 12.0), 3.0, t::stage());
+}
+
+/// Lightning bolt drawn as two triangles, for the flash step.
+fn icon_bolt(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let at = |x: f32, y: f32| c + Vec2::new(x, y) * ICON_HALF;
     painter.add(Shape::convex_polygon(
-        vec![Pos2::new(x1 + 1.0, y), Pos2::new(x1 - 6.0, y - 5.0), Pos2::new(x1 - 6.0, y + 5.0)],
-        arrow,
+        vec![at(0.45, -1.0), at(-0.45, 0.12), at(0.05, 0.12)],
+        color,
+        Stroke::NONE,
+    ));
+    painter.add(Shape::convex_polygon(
+        vec![at(-0.05, -0.12), at(0.45, -0.12), at(-0.4, 1.0)],
+        color,
         Stroke::NONE,
     ));
 }
@@ -1329,20 +1405,6 @@ fn caption_button(ui: &mut egui::Ui, kind: CaptionKind) -> egui::Response {
         }
     }
     response
-}
-
-fn file_glyph(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(36.0, 44.0), Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(4), t::accent_soft());
-    painter.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, t::accent()), StrokeKind::Inside);
-    for i in 0..3 {
-        let y = rect.top() + 16.0 + i as f32 * 7.0;
-        painter.line_segment(
-            [Pos2::new(rect.left() + 8.0, y), Pos2::new(rect.right() - 8.0, y)],
-            Stroke::new(1.5, t::accent()),
-        );
-    }
 }
 
 fn usb_glyph(painter: &egui::Painter, rect: Rect, alpha: f32) {

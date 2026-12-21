@@ -25,6 +25,10 @@ fn pick(light: Color32, dark: Color32) -> Color32 {
 }
 
 /// Mica-style window background.
+/// Flat background behind the three steps, like a stage.
+pub fn stage() -> Color32 {
+    pick(Color32::from_rgb(0xE6, 0xE9, 0xED), Color32::from_rgb(0x4F, 0x53, 0x5B))
+}
 pub fn mica() -> Color32 {
     pick(Color32::from_rgb(0xF3, 0xF3, 0xF3), Color32::from_rgb(0x20, 0x20, 0x20))
 }
@@ -126,27 +130,6 @@ pub fn apply(ctx: &egui::Context) {
 
 /// A Fluent card: rounded, hairline border, lifts its border on hover.
 /// Paints into `rect` and returns the rect's hover response; `body` lays out the content.
-pub fn paint_card(ui: &mut egui::Ui, rect: egui::Rect, id: &str, body: impl FnOnce(&mut egui::Ui)) -> Response {
-    let response = ui.interact(rect, ui.make_persistent_id(id), Sense::hover());
-    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(CARD_RADIUS), card());
-    let border = lerp_color(stroke(), accent().gamma_multiply(0.6), hover);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(CARD_RADIUS),
-        Stroke::new(1.0, border),
-        StrokeKind::Inside,
-    );
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink(18.0))
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    body(&mut child);
-    response
-}
-
 pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
@@ -215,10 +198,6 @@ pub fn button(ui: &mut egui::Ui, label: &str, kind: Kind, enabled: bool, min_siz
         });
     }
     response
-}
-
-pub fn heading(label: &str) -> RichText {
-    RichText::new(label).size(22.0).family(medium()).color(text())
 }
 
 pub fn body(label: &str) -> RichText {

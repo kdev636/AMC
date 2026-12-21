@@ -24,7 +24,7 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("isoflash - write ISO images to USB drives\n\nOptions:\n  --demo               use sample drives\n  --light              start in light mode (dark is the default)\n  --screen <name>      image | drive | confirm | writing | done | failed (with --demo)\n  --progress <0..1>    progress for --screen writing");
+        println!("isoflash - write ISO images to USB drives\n\nOptions:\n  --demo               use sample drives\n  --light              start in light mode (dark is the default)\n  --screen <name>      ready | targets | confirm | writing | verify | done | failed (with --demo)\n  --progress <0..1>    progress for --screen writing");
         return Ok(());
     }
 

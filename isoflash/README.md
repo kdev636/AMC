@@ -11,10 +11,11 @@ Written in Rust with [egui](https://github.com/emilk/egui) (no GTK or other syst
 ![Failed](screenshots/07-failed.png)
 ![Light theme](screenshots/08-light-ready.png)
 ![Light theme, writing](screenshots/09-light-writing.png)
+![Select target](screenshots/10-targets.png)
 
 ## Flow
 
-Three cards, left to right: **Image**, **Drive**, **Flash**.
+Three steps across the window: **Image**, **Drive** (picked in a "Select target" dialog) and **Flash**. The connector lines light up as each step is completed.
 
 1. **Image**: choose a `.iso` or `.img` file, or a compressed `.gz`, `.xz` or `.zst` file. Optionally paste the expected SHA-256; a `<image>.sha256` or `SHA256SUMS` file next to the image fills it in automatically. Recently used images are remembered (up to five).
 2. **Drive**: pick a removable USB drive. The system disk is never listed. Drives over 128 GB are hidden until you tick "Show large drives".
@@ -68,7 +69,7 @@ Linux only. On Debian/Ubuntu the runtime may need `libxkbcommon-x11-0 libegl1 li
 cargo run -- --demo --screen writing --progress 0.62
 ```
 
-Available `--screen` values: `ready`, `confirm`, `writing`, `verify`, `done`, `failed`. Add `--light` for the light theme.
+Available `--screen` values: `ready`, `targets`, `confirm`, `writing`, `verify`, `done`, `failed`. Add `--light` for the light theme.
 
 `scripts/screenshots.sh` regenerates every PNG in `screenshots/` on a virtual X display (needs `Xvfb` and ImageMagick's `import`). A full run takes about two minutes.
 
