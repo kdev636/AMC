@@ -74,6 +74,9 @@ pub fn danger() -> Color32 {
 pub fn danger_soft() -> Color32 {
     pick(Color32::from_rgb(0xFD, 0xE7, 0xE9), Color32::from_rgb(0x4A, 0x22, 0x27))
 }
+pub fn warning_soft() -> Color32 {
+    pick(Color32::from_rgb(0xFF, 0xF4, 0xCE), Color32::from_rgb(0x3D, 0x34, 0x14))
+}
 pub fn warning() -> Color32 {
     pick(Color32::from_rgb(0x9D, 0x5D, 0x00), Color32::from_rgb(0xFC, 0xE1, 0x00))
 }

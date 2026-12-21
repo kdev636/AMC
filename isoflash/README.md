@@ -28,7 +28,7 @@ Three steps across the window: **Image**, **Drive** (picked in a "Select target"
 ## Interface
 
 - **Windows 11 styling**: Fluent-style palette, 8 px card corners, animated hover and press states, and a borderless title bar with minimise, maximise and close buttons.
-- **Settings and help**: the gear icon opens Settings (dark or light theme, privilege status). The ? icon lists the keyboard shortcuts.
+- **Settings and help**: the gear icon opens Settings, in sections: Appearance (theme), Drives (show drives over 128 GB), Recent images (clear the list), Privileges, and About. Choices are saved to `~/.config/isoflash/settings.txt`. The ? icon lists the keyboard shortcuts.
 - **Footer**: shows whether isoflash can write to drives and the version. Dark is the default; start in light mode with `--light`.
 - **Live drive list**: the drive card rescans every 2 seconds, so a stick appears as soon as it is plugged in.
 - **Drag and drop**: drop an image onto the window from any step before writing starts.

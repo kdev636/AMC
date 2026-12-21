@@ -9,6 +9,7 @@
 mod app;
 mod devices;
 mod recent;
+mod settings;
 mod theme;
 mod writer;
 
@@ -29,6 +30,8 @@ fn main() -> eframe::Result {
     }
 
     let demo = args.iter().any(|a| a == "--demo");
+    let settings_file = if demo { None } else { settings::default_path() };
+    let saved = settings_file.as_deref().map(settings::load).unwrap_or_default();
     let light = args.iter().any(|a| a == "--light");
     let screen = arg_value(&args, "--screen");
     let progress = arg_value(&args, "--progress").and_then(|p| p.parse::<f32>().ok());
@@ -47,9 +50,9 @@ fn main() -> eframe::Result {
         "isoflash",
         options,
         Box::new(move |cc| {
-            theme::set_dark(!light);
+            theme::set_dark(if light { false } else { saved.dark });
             theme::apply(&cc.egui_ctx);
-            Ok(Box::new(app::App::new(demo, screen.as_deref(), progress)))
+            Ok(Box::new(app::App::new(demo, screen.as_deref(), progress, saved, settings_file)))
         }),
     )
 }

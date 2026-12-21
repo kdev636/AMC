@@ -14,6 +14,7 @@ use eframe::egui::{
 
 use crate::devices::{self, human_size, Drive};
 use crate::recent;
+use crate::settings::{self, Settings};
 use crate::theme::{self as t, Kind};
 use crate::writer::{self, Event};
 
@@ -121,6 +122,8 @@ pub struct App {
     show_large: bool,
     show_targets: bool,
     show_settings: bool,
+    settings: Settings,
+    settings_file: Option<PathBuf>,
     show_help: bool,
 
     drives: Vec<Drive>,
@@ -134,7 +137,13 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(demo: bool, screen: Option<&str>, progress: Option<f32>) -> Self {
+    pub fn new(
+        demo: bool,
+        screen: Option<&str>,
+        progress: Option<f32>,
+        settings: Settings,
+        settings_file: Option<PathBuf>,
+    ) -> Self {
         let recent_file = recent::default_path();
         let recent = if demo {
             Vec::new()
@@ -154,9 +163,11 @@ impl App {
             compression: None,
             expected_sha256: String::new(),
             checksum_autofilled: false,
-            show_large: false,
+            show_large: settings.show_large_drives,
             show_targets: false,
             show_settings: false,
+            settings,
+            settings_file,
             show_help: false,
             drives: Vec::new(),
             drives_error: None,
@@ -606,38 +617,110 @@ impl App {
             return;
         }
         let mut open = true;
-        let mut choose_dark: Option<bool> = None;
+        let before = self.settings.clone();
         let is_root = self.is_root;
+        let recent_count = self.recent.len();
+        let mut clear_recent = false;
         egui::Window::new("Settings")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size([340.0, 230.0])
+            .fixed_size([580.0, 560.0])
             .show(ctx, |ui| {
-                ui.label(t::label_strong("Appearance"));
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if pill(ui, "Dark", t::is_dark(), true, 130.0).clicked() {
-                        choose_dark = Some(true);
-                    }
-                    if pill(ui, "Light", !t::is_dark(), true, 130.0).clicked() {
-                        choose_dark = Some(false);
-                    }
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    settings_section(ui, "Appearance", |ui| {
+                        setting_row(ui, "Theme", "Dark is the default. Light suits bright rooms.", |ui| {
+                            if pill(ui, "Light", !self.settings.dark, true, 96.0).clicked() {
+                                self.settings.dark = false;
+                            }
+                            if pill(ui, "Dark", self.settings.dark, true, 96.0).clicked() {
+                                self.settings.dark = true;
+                            }
+                        });
+                    });
+
+                    settings_section(ui, "Drives", |ui| {
+                        setting_row(
+                            ui,
+                            "Show drives over 128 GB",
+                            "Hidden by default, so a large disk is not erased by mistake.",
+                            |ui| {
+                                switch(ui, &mut self.settings.show_large_drives);
+                            },
+                        );
+                    });
+
+                    settings_section(ui, "Recent images", |ui| {
+                        setting_row(
+                            ui,
+                            "Recent images",
+                            &format!("{recent_count} remembered. Up to five are kept."),
+                            |ui| {
+                                if pill(ui, "Clear", false, recent_count > 0, 96.0).clicked() {
+                                    clear_recent = true;
+                                }
+                            },
+                        );
+                    });
+
+                    settings_section(ui, "Privileges", |ui| {
+                        setting_row(
+                            ui,
+                            "Administrator",
+                            if is_root {
+                                "isoflash can write to drives."
+                            } else {
+                                "Writing needs administrator rights."
+                            },
+                            |ui| {
+                                if is_root {
+                                    t::chip(ui, "Enabled", t::success_soft(), t::success());
+                                } else {
+                                    t::chip(ui, "Needs sudo", t::warning_soft(), t::warning());
+                                }
+                            },
+                        );
+                        if !is_root {
+                            ui.add_space(8.0);
+                            egui::Frame::new()
+                                .fill(t::stage())
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(egui::Margin::symmetric(10, 8))
+                                .show(ui, |ui| {
+                                    ui.label(egui::RichText::new("sudo isoflash").monospace());
+                                });
+                        }
+                    });
+
+                    settings_section(ui, "About", |ui| {
+                        ui.label(t::label_strong("isoflash"));
+                        ui.label(t::caption(concat!("Version ", env!("CARGO_PKG_VERSION"), " · USB writer for Linux")));
+                        ui.add_space(4.0);
+                        ui.label(t::caption(
+                            "Built with Rust and egui. Images are checked before they are written and read back afterwards.",
+                        ));
+                    });
                 });
-                ui.add_space(16.0);
-                ui.label(t::label_strong("Privileges"));
-                ui.label(t::caption(if is_root {
-                    "Running as administrator. Drives can be written."
-                } else {
-                    "Not running as administrator. Start with sudo to write."
-                }));
-                ui.add_space(16.0);
-                ui.label(t::caption(concat!("isoflash v", env!("CARGO_PKG_VERSION"), " · USB writer for Linux")));
             });
-        if let Some(dark) = choose_dark {
-            t::set_dark(dark);
+
+        if clear_recent {
+            if let Some(file) = &self.recent_file {
+                let _ = std::fs::write(file, "");
+            }
+            self.recent.clear();
+        }
+        if self.settings.dark != before.dark {
+            t::set_dark(self.settings.dark);
             t::apply(ctx);
+        }
+        if self.settings.show_large_drives != before.show_large_drives {
+            self.show_large = self.settings.show_large_drives;
+        }
+        if self.settings != before {
+            if let Some(file) = &self.settings_file {
+                let _ = settings::save(file, &self.settings);
+            }
         }
         if !open {
             self.show_settings = false;
@@ -1244,6 +1327,44 @@ const ICON_HALF: f32 = 32.0;
 /// Orange used for the writing progress pill, as in the balenaEtcher flashing screen.
 const FLASH_ORANGE: Color32 = Color32::from_rgb(0xF2, 0x8C, 0x1E);
 
+/// A titled group of setting rows on a card, with a small caps heading above it.
+fn settings_section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+    ui.label(t::caption(&title.to_uppercase()));
+    ui.add_space(4.0);
+    egui::Frame::new()
+        .fill(t::card())
+        .corner_radius(CornerRadius::same(8))
+        .stroke(Stroke::new(1.0, t::stroke()))
+        .inner_margin(egui::Margin::symmetric(16, 12))
+        .show(ui, body);
+    ui.add_space(12.0);
+}
+
+/// One setting: title and explanation on the left, its control on the right.
+fn setting_row(ui: &mut egui::Ui, title: &str, detail: &str, control: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.label(t::label_strong(title));
+            ui.label(t::caption(detail));
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), control);
+    });
+}
+
+/// On/off switch with an animated knob.
+fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(44.0, 22.0), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+    }
+    let mix = ui.ctx().animate_bool_with_time(response.id.with("switch"), *on, 0.15);
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, CornerRadius::same(11), t::lerp_color(t::stroke(), t::accent(), mix));
+    let x = rect.left() + 11.0 + (rect.width() - 22.0) * mix;
+    painter.circle_filled(Pos2::new(x, rect.center().y), 8.0, Color32::WHITE);
+    response
+}
+
 /// Round header icon button with a hover highlight.
 fn icon_button(ui: &mut egui::Ui, draw: fn(&egui::Painter, Pos2, Color32), tip: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
@@ -1300,6 +1421,9 @@ fn pill(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool, width: f32
     };
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, CornerRadius::same(22), fill);
+    if !primary {
+        painter.rect_stroke(rect, CornerRadius::same(22), Stroke::new(1.0, t::stroke()), StrokeKind::Inside);
+    }
     painter.text(rect.center(), Align2::CENTER_CENTER, label, FontId::new(15.0, t::medium()), fg);
     response
 }
