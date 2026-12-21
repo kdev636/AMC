@@ -120,6 +120,8 @@ pub struct App {
     checksum_autofilled: bool,
     show_large: bool,
     show_targets: bool,
+    show_settings: bool,
+    show_help: bool,
 
     drives: Vec<Drive>,
     drives_error: Option<String>,
@@ -154,6 +156,8 @@ impl App {
             checksum_autofilled: false,
             show_large: false,
             show_targets: false,
+            show_settings: false,
+            show_help: false,
             drives: Vec::new(),
             drives_error: None,
             selected: None,
@@ -174,7 +178,7 @@ impl App {
             app.refresh_drives();
         }
 
-        if matches!(screen, Some("ready" | "targets" | "confirm" | "writing" | "verify" | "done" | "failed")) {
+        if matches!(screen, Some("ready" | "targets" | "settings" | "help" | "confirm" | "writing" | "verify" | "done" | "failed")) {
             app.set_demo_image();
             app.selected = app
                 .drives
@@ -184,6 +188,8 @@ impl App {
         }
         match screen {
             Some("targets") => app.show_targets = true,
+            Some("settings") => app.show_settings = true,
+            Some("help") => app.show_help = true,
             Some("confirm") => {
                 app.mode = Mode::Confirm;
                 app.confirm_text = app.selected_drive().map(|d| d.name.clone()).unwrap_or_default();
@@ -523,7 +529,7 @@ impl App {
 
     /// Custom Windows 11-style title bar: drag to move, double-click to maximise, caption buttons.
     /// Returns true when the theme button was pressed.
-    fn titlebar(&mut self, ui: &mut egui::Ui) -> bool {
+    fn titlebar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let bar = ui.max_rect();
         let drag = ui.interact(bar, ui.make_persistent_id("titlebar-drag"), Sense::click_and_drag());
@@ -535,15 +541,27 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
         }
 
-        let mut toggle = false;
-        ui.horizontal_centered(|ui| {
-            ui.add_space(14.0);
-            app_mark(ui);
-            ui.add_space(6.0);
-            ui.label(rich_medium("isoflash", 13.0));
-            ui.label(rich_caption("USB writer"));
+        // Centred wordmark, like the Etcher logo.
+        let painter = ui.painter_at(bar);
+        let galley = painter.layout_no_wrap("isoflash".to_owned(), FontId::new(16.0, t::medium()), t::text());
+        let mark_w = 18.0;
+        let x0 = bar.center().x - (mark_w + 8.0 + galley.size().x) / 2.0;
+        let colors = [
+            t::accent(),
+            Color32::from_rgb(0xE5, 0x4B, 0x4B),
+            Color32::from_rgb(0xF2, 0xB8, 0x1C),
+            Color32::from_rgb(0x34, 0xA8, 0x53),
+        ];
+        for (i, color) in colors.iter().enumerate() {
+            let at = Pos2::new(x0 + (i % 2) as f32 * 9.0, bar.center().y - 9.0 + (i / 2) as f32 * 9.0);
+            painter.rect_filled(Rect::from_min_size(at, Vec2::splat(8.0)), CornerRadius::same(2), *color);
+        }
+        let text_y = bar.center().y - galley.size().y / 2.0;
+        painter.galley(Pos2::new(x0 + mark_w + 8.0, text_y), galley, t::text());
 
+        ui.horizontal_centered(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(8.0);
                 if caption_button(ui, CaptionKind::Close).clicked() {
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
@@ -554,20 +572,105 @@ impl App {
                 if caption_button(ui, CaptionKind::Minimize).clicked() {
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
                 }
-                ui.add_space(10.0);
-                let theme_label = if t::is_dark() { "Light" } else { "Dark" };
-                if t::button(ui, theme_label, Kind::Subtle, true, Vec2::new(0.0, 26.0)).clicked() {
-                    toggle = true;
+                ui.add_space(14.0);
+                if icon_button(ui, icon_gear, "Settings").clicked() {
+                    self.show_settings = true;
                 }
-                ui.add_space(8.0);
-                if self.is_root {
-                    t::chip(ui, "Administrator", t::success_soft(), t::success());
-                } else {
-                    t::chip(ui, "Run with sudo to write", t::warning_soft(), t::warning());
+                if icon_button(ui, icon_help, "Keyboard shortcuts").clicked() {
+                    self.show_help = true;
                 }
             });
         });
-        toggle
+    }
+
+    fn footer(&self, ui: &mut egui::Ui) {
+        ui.horizontal_centered(|ui| {
+            ui.add_space(14.0);
+            let (color, text) = if self.is_root {
+                (t::success(), "Administrator: writing enabled")
+            } else {
+                (t::warning(), "Run with sudo to write to a drive")
+            };
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+            ui.painter_at(rect).circle_filled(rect.center(), 4.0, color);
+            ui.label(t::caption(text));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(14.0);
+                ui.label(t::caption(concat!("v", env!("CARGO_PKG_VERSION"))));
+            });
+        });
+    }
+
+    fn settings_window(&mut self, ctx: &Context) {
+        if !self.show_settings {
+            return;
+        }
+        let mut open = true;
+        let mut choose_dark: Option<bool> = None;
+        let is_root = self.is_root;
+        egui::Window::new("Settings")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size([340.0, 230.0])
+            .show(ctx, |ui| {
+                ui.label(t::label_strong("Appearance"));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if pill(ui, "Dark", t::is_dark(), true, 130.0).clicked() {
+                        choose_dark = Some(true);
+                    }
+                    if pill(ui, "Light", !t::is_dark(), true, 130.0).clicked() {
+                        choose_dark = Some(false);
+                    }
+                });
+                ui.add_space(16.0);
+                ui.label(t::label_strong("Privileges"));
+                ui.label(t::caption(if is_root {
+                    "Running as administrator. Drives can be written."
+                } else {
+                    "Not running as administrator. Start with sudo to write."
+                }));
+                ui.add_space(16.0);
+                ui.label(t::caption(concat!("isoflash v", env!("CARGO_PKG_VERSION"), " · USB writer for Linux")));
+            });
+        if let Some(dark) = choose_dark {
+            t::set_dark(dark);
+            t::apply(ctx);
+        }
+        if !open {
+            self.show_settings = false;
+        }
+    }
+
+    fn help_window(&mut self, ctx: &Context) {
+        if !self.show_help {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Keyboard shortcuts")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size([380.0, 200.0])
+            .show(ctx, |ui| {
+                egui::Grid::new("shortcuts").num_columns(2).spacing([28.0, 14.0]).show(ui, |ui| {
+                    for (key, action) in [
+                        ("Enter", "Continue to the next step. Never starts a write."),
+                        ("Esc", "Cancel the confirmation, or go back one step."),
+                        ("Ctrl+O", "Browse for an image."),
+                    ] {
+                        ui.label(t::label_strong(key));
+                        ui.label(action);
+                        ui.end_row();
+                    }
+                });
+            });
+        if !open {
+            self.show_help = false;
+        }
     }
 
     fn body(&mut self, ui: &mut egui::Ui) {
@@ -826,7 +929,7 @@ impl App {
     }
 
     fn progress_panel(&mut self, ui: &mut egui::Ui) {
-        let (kind, fraction, phase, done, total, speed, eta, speeds, checksum) = match &self.mode {
+        let (kind, fraction, phase, done, speed, eta, checksum) = match &self.mode {
             Mode::Working(job) => {
                 let fraction = if job.total == 0 { 0.0 } else { (job.done as f32 / job.total as f32).clamp(0.0, 1.0) };
                 let elapsed = job.started.elapsed().as_secs_f64().max(0.001);
@@ -834,40 +937,55 @@ impl App {
                 let speed = job.speeds.last().copied().map(|mb| mb as f64 * 1_000_000.0).unwrap_or(average);
                 let remaining = job.total.saturating_sub(job.done);
                 let eta = if speed > 0.0 { Some(remaining as f64 / speed) } else { None };
-                (job.kind, fraction, job.phase, job.done, job.total, speed, eta, job.speeds.clone(), job.checksum)
+                (job.kind, fraction, job.phase, job.done, speed, eta, job.checksum)
             }
             _ => return,
         };
 
-        let title = match (kind, phase) {
+        let label = match (kind, phase) {
             (JobKind::Verify, _) => "Verifying",
             (_, Phase::Checking) => "Checking",
-            (_, Phase::Writing) => "Writing",
+            (_, Phase::Writing) => "Flashing",
             (_, Phase::Verifying) => "Verifying",
         };
-        step_header(ui, "3", title, "Keep the drive plugged in");
-        ui.add_space(8.0);
-
         let shown = ui.ctx().animate_value_with_time(Id::new("progress-fraction"), fraction, 0.25);
-        ui.vertical_centered(|ui| {
-            progress_ring(ui, shown, phase);
-        });
-        ui.vertical_centered(|ui| {
-            ui.label(t::caption(&format!("{} of {}", human_size(done), human_size(total))));
-            let eta_text = match eta {
-                Some(secs) if fraction < 1.0 && kind == JobKind::Write => {
-                    format!("{}/s · about {} left", human_size(speed as u64), format_duration(secs))
-                }
-                _ if kind == JobKind::Verify => "Reading the drive back".to_string(),
-                _ => "Almost done".to_string(),
-            };
-            ui.label(t::caption(&eta_text));
-        });
-        ui.add_space(10.0);
-        shimmer_bar(ui, shown);
-        ui.add_space(10.0);
-        sparkline(ui, &speeds);
+        let width = ui.available_width().min(260.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::hover());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, CornerRadius::same(22), t::card_hover());
+        if shown > 0.0 {
+            let fill = Rect::from_min_size(rect.min, Vec2::new(rect.width() * shown, rect.height()));
+            painter.rect_filled(fill, CornerRadius::same(22), FLASH_ORANGE);
+        }
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            format!("{}% {label}", (shown * 100.0).round() as u32),
+            FontId::new(15.0, t::medium()),
+            Color32::WHITE,
+        );
+
         ui.add_space(8.0);
+        let eta_text = match eta {
+            Some(secs) if fraction < 1.0 && kind == JobKind::Write => format!("ETA {}", format_duration(secs)),
+            _ if kind == JobKind::Verify => "Reading back".to_string(),
+            _ => "Almost done".to_string(),
+        };
+        let speed_text = if kind == JobKind::Write && speed > 0.0 {
+            format!("{:.1} MB/s", speed / 1_000_000.0)
+        } else {
+            human_size(done)
+        };
+        ui.horizontal(|ui| {
+            ui.set_width(width);
+            ui.label(t::caption(&speed_text));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(t::caption(&eta_text));
+            });
+        });
+        ui.add_space(4.0);
+        ui.label(t::caption("Keep the drive plugged in"));
+        ui.add_space(12.0);
 
         let stages = stage_labels(kind, checksum);
         let active = match phase {
@@ -887,9 +1005,9 @@ impl App {
                 t::chip(ui, s, fill, fg);
             }
         });
-        ui.add_space(10.0);
+        ui.add_space(12.0);
         let cancel_enabled = kind == JobKind::Write && phase != Phase::Verifying;
-        if t::button(ui, "Cancel", Kind::Secondary, cancel_enabled, Vec2::new(ui.available_width(), 36.0)).clicked() {
+        if pill(ui, "Cancel", false, cancel_enabled, width).clicked() {
             self.cancel_job();
         }
     }
@@ -1097,12 +1215,12 @@ impl eframe::App for App {
         egui::Panel::top("titlebar")
             .exact_size(TITLE_HEIGHT)
             .frame(egui::Frame::new().fill(t::stage()))
-            .show(ui, |ui| {
-                if self.titlebar(ui) {
-                    t::set_dark(!t::is_dark());
-                    t::apply(&ctx);
-                }
-            });
+            .show(ui, |ui| self.titlebar(ui));
+
+        egui::Panel::bottom("footer")
+            .exact_size(30.0)
+            .frame(egui::Frame::new().fill(t::stage()))
+            .show(ui, |ui| self.footer(ui));
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(t::stage()).inner_margin(egui::Margin::symmetric(28, 12)))
@@ -1116,11 +1234,50 @@ impl eframe::App for App {
         if matches!(self.mode, Mode::Confirm) {
             self.confirm_dialog(&ctx);
         }
+        self.settings_window(&ctx);
+        self.help_window(&ctx);
         self.toasts(&ctx);
     }
 }
 
 const ICON_HALF: f32 = 32.0;
+/// Orange used for the writing progress pill, as in the balenaEtcher flashing screen.
+const FLASH_ORANGE: Color32 = Color32::from_rgb(0xF2, 0x8C, 0x1E);
+
+/// Round header icon button with a hover highlight.
+fn icon_button(ui: &mut egui::Ui, draw: fn(&egui::Painter, Pos2, Color32), tip: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("icon"), response.hovered(), 0.12);
+    let painter = ui.painter_at(rect);
+    if hover > 0.0 {
+        painter.circle_filled(rect.center(), 15.0, t::lerp_color(t::stage(), t::card_hover(), hover));
+    }
+    draw(&painter, rect.center(), t::text2());
+    response.on_hover_text(tip)
+}
+
+fn icon_gear(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let r = 7.5;
+    for k in 0..8 {
+        let a = std::f32::consts::TAU / 8.0 * k as f32;
+        let dir = Vec2::new(a.cos(), a.sin());
+        let perp = Vec2::new(-dir.y, dir.x);
+        let tooth = vec![
+            c + dir * (r - 1.0) + perp * 2.6,
+            c + dir * (r + 3.0) + perp * 2.0,
+            c + dir * (r + 3.0) - perp * 2.0,
+            c + dir * (r - 1.0) - perp * 2.6,
+        ];
+        painter.add(Shape::convex_polygon(tooth, color, Stroke::NONE));
+    }
+    painter.circle_filled(c, r, color);
+    painter.circle_filled(c, 3.0, t::stage());
+}
+
+fn icon_help(painter: &egui::Painter, c: Pos2, color: Color32) {
+    painter.circle_filled(c, 9.5, color);
+    painter.text(c, Align2::CENTER_CENTER, "?", FontId::new(14.0, t::medium()), t::stage());
+}
 
 /// Rounded pill button in the Etcher style: accent when primary, flat when secondary, grey when disabled.
 fn pill(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool, width: f32) -> egui::Response {
@@ -1272,69 +1429,7 @@ fn drive_row(ui: &mut egui::Ui, drive: &Drive, selected: bool, fits: bool) -> eg
 }
 
 /// Circular progress ring with a glow and the percentage in the middle.
-fn progress_ring(ui: &mut egui::Ui, fraction: f32, phase: Phase) {
-    let size = 150.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    let painter = ui.painter_at(rect);
-    let center = rect.center();
-    let radius = size / 2.0 - 12.0;
-    painter.circle_stroke(center, radius, Stroke::new(9.0, t::stroke()));
-
-    let color = if phase == Phase::Verifying { t::success() } else { t::accent() };
-    if fraction > 0.0 {
-        let segments = ((fraction * 140.0).ceil() as usize).max(2);
-        let points: Vec<Pos2> = (0..=segments)
-            .map(|i| {
-                let angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * fraction * (i as f32 / segments as f32);
-                center + Vec2::angled(angle) * radius
-            })
-            .collect();
-        for (width, alpha) in [(18.0, 0.08), (13.0, 0.14)] {
-            painter.line(points.clone(), Stroke::new(width, color.gamma_multiply(alpha)));
-        }
-        painter.line(points, Stroke::new(9.0, color));
-    }
-    painter.text(center, Align2::CENTER_CENTER, format!("{:.0}%", fraction * 100.0), FontId::new(30.0, t::medium()), t::text());
-}
-
 /// Thin progress bar with a moving shine, so the bar feels alive between updates.
-fn shimmer_bar(ui: &mut egui::Ui, fraction: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 6.0), Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(3), t::stroke());
-    let filled = Rect::from_min_size(rect.min, Vec2::new(rect.width() * fraction, rect.height()));
-    painter.rect_filled(filled, CornerRadius::same(3), t::accent());
-    if fraction > 0.02 && fraction < 1.0 {
-        let time = ui.input(|i| i.time) as f32;
-        let x = filled.left() + filled.width() * (time * 0.6).fract();
-        let shine = Rect::from_min_max(
-            Pos2::new((x - 26.0).max(filled.left()), rect.top()),
-            Pos2::new(x.min(filled.right()), rect.bottom()),
-        );
-        painter.rect_filled(shine, CornerRadius::same(3), Color32::from_white_alpha(70));
-        ui.ctx().request_repaint();
-    }
-}
-
-fn sparkline(ui: &mut egui::Ui, samples: &[f32]) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(t::CONTROL_RADIUS), t::card_hover());
-    if samples.len() < 2 {
-        painter.text(rect.center(), Align2::CENTER_CENTER, "Measuring speed…", FontId::proportional(12.5), t::text2());
-        return;
-    }
-    let max = samples.iter().copied().fold(1.0_f32, f32::max);
-    let step = rect.width() / (samples.len() - 1) as f32;
-    let points: Vec<Pos2> = samples
-        .iter()
-        .enumerate()
-        .map(|(i, v)| Pos2::new(rect.left() + step * i as f32, rect.bottom() - 6.0 - (v / max) * (rect.height() - 14.0)))
-        .collect();
-    painter.line(points.clone(), Stroke::new(5.0, t::accent().gamma_multiply(0.15)));
-    painter.line(points, Stroke::new(2.0, t::accent()));
-}
-
 /// Result badge that pops in with a springy ease, then shows a tick or a cross.
 fn result_badge(ui: &mut egui::Ui, ok: bool, age: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(84.0), Sense::hover());
@@ -1353,17 +1448,6 @@ fn result_badge(ui: &mut egui::Ui, ok: bool, age: f32) {
     );
     if age < 0.5 {
         ui.ctx().request_repaint();
-    }
-}
-
-fn app_mark(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-    let painter = ui.painter_at(rect);
-    let half = rect.width() / 2.0 - 1.0;
-    let colors = [t::accent(), t::danger(), t::warning(), t::success()];
-    for (i, color) in colors.iter().enumerate() {
-        let min = rect.min + Vec2::new((i % 2) as f32 * (half + 2.0), (i / 2) as f32 * (half + 2.0));
-        painter.rect_filled(Rect::from_min_size(min, Vec2::splat(half)), CornerRadius::same(2), *color);
     }
 }
 
@@ -1499,10 +1583,6 @@ fn format_duration(seconds: f64) -> String {
 
 fn rich_medium(text: &str, size: f32) -> RichText {
     RichText::new(text).size(size).family(t::medium()).color(t::text())
-}
-
-fn rich_caption(text: &str) -> RichText {
-    RichText::new(text).size(12.5).color(t::text2())
 }
 
 fn rich_size(text: &str, color: Color32, size: f32) -> RichText {

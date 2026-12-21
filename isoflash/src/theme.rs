@@ -77,10 +77,6 @@ pub fn danger_soft() -> Color32 {
 pub fn warning() -> Color32 {
     pick(Color32::from_rgb(0x9D, 0x5D, 0x00), Color32::from_rgb(0xFC, 0xE1, 0x00))
 }
-pub fn warning_soft() -> Color32 {
-    pick(Color32::from_rgb(0xFF, 0xF4, 0xCE), Color32::from_rgb(0x44, 0x3A, 0x10))
-}
-
 /// Corner radius for cards (Windows 11 uses 8 px).
 pub const CARD_RADIUS: u8 = 8;
 /// Corner radius for controls (4 px).

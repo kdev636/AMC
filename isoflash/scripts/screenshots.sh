@@ -39,3 +39,5 @@ shot 07-failed          --screen failed
 shot 08-light-ready     --light --screen ready
 shot 09-light-writing   --light --screen writing --progress 0.62
 shot 10-targets         --screen targets
+shot 11-settings        --screen settings
+shot 12-shortcuts       --screen help

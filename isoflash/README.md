@@ -12,6 +12,8 @@ Written in Rust with [egui](https://github.com/emilk/egui) (no GTK or other syst
 ![Light theme](screenshots/08-light-ready.png)
 ![Light theme, writing](screenshots/09-light-writing.png)
 ![Select target](screenshots/10-targets.png)
+![Settings](screenshots/11-settings.png)
+![Keyboard shortcuts](screenshots/12-shortcuts.png)
 
 ## Flow
 
@@ -26,10 +28,11 @@ Three steps across the window: **Image**, **Drive** (picked in a "Select target"
 ## Interface
 
 - **Windows 11 styling**: Fluent-style palette, 8 px card corners, animated hover and press states, and a borderless title bar with minimise, maximise and close buttons.
-- **Light and dark themes**: switch with the Light/Dark button in the title bar, or start in light mode with `--light`. Dark is the default.
+- **Settings and help**: the gear icon opens Settings (dark or light theme, privilege status). The ? icon lists the keyboard shortcuts.
+- **Footer**: shows whether isoflash can write to drives and the version. Dark is the default; start in light mode with `--light`.
 - **Live drive list**: the drive card rescans every 2 seconds, so a stick appears as soon as it is plugged in.
 - **Drag and drop**: drop an image onto the window from any step before writing starts.
-- **Animated progress**: a glowing progress ring, value easing, a shimmering bar, a live throughput chart, speed and time left, and stage chips (Checksum, Write, Verify).
+- **Flashing pill**: an orange progress pill shows the percentage, with speed and time left under it, and stage chips (Checksum, Write, Verify).
 - **Toasts**: short messages slide in and fade out.
 - **Finished screen**: a summary of time taken, checksum and read-back status. On failure, the full error can be copied.
 - **Admin chip**: the title bar shows whether isoflash has the rights to write, or a reminder to run with `sudo`.
@@ -69,7 +72,7 @@ Linux only. On Debian/Ubuntu the runtime may need `libxkbcommon-x11-0 libegl1 li
 cargo run -- --demo --screen writing --progress 0.62
 ```
 
-Available `--screen` values: `ready`, `targets`, `confirm`, `writing`, `verify`, `done`, `failed`. Add `--light` for the light theme.
+Available `--screen` values: `ready`, `targets`, `settings`, `help`, `confirm`, `writing`, `verify`, `done`, `failed`. Add `--light` for the light theme.
 
 `scripts/screenshots.sh` regenerates every PNG in `screenshots/` on a virtual X display (needs `Xvfb` and ImageMagick's `import`). A full run takes about two minutes.
 
