@@ -17,6 +17,25 @@ Written in Rust with [egui](https://github.com/emilk/egui) (no GTK or other syst
 3. **Confirm**: review the summary and type the drive name (for example `sdb`) to confirm.
 4. **Write**: the download is checked against the expected SHA-256 (if given) before anything is written. The image is then streamed to the drive and read back to verify it.
 
+## Interface
+
+- **Light and dark themes**: switch with the button in the header, or start with `--dark`.
+- **Live drive list**: the drive step rescans every 2 seconds, so a stick appears as soon as it is plugged in.
+- **Drag and drop**: drop an image onto the window from any step before writing starts.
+- **Clickable steps**: click a finished step in the tracker to go back to it.
+- **Write progress**: a stage tracker (checksum, write, verify), a progress ring, live speed, time left, and a throughput chart.
+- **Finished screen**: a summary of the image, drive, time taken and checks, or the full error with a Copy error button.
+
+### Keyboard
+
+| Key | Action |
+|---|---|
+| Enter | Continue to the next step (never starts a write) |
+| Esc | Go back one step |
+| Ctrl+O | Browse for an image |
+
+Erasing a drive always needs the drive name typed and the red button pressed.
+
 ## Safety
 
 - Only USB/removable disks are offered. Any disk that hosts `/`, `/boot`, `/home`, `/usr`, `/var` or swap is refused.

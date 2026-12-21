@@ -7,13 +7,13 @@ cd "$(dirname "$0")/.."
 OUT_DIR="screenshots"
 DISPLAY_NUM="${DISPLAY_NUM:-:99}"
 WIDTH=960
-HEIGHT=800
+HEIGHT=840
 
 cargo build --release --quiet
 BIN="target/release/isoflash"
 mkdir -p "$OUT_DIR"
 
-Xvfb "$DISPLAY_NUM" -screen 0 1100x900x24 -nolisten tcp >/dev/null 2>&1 &
+Xvfb "$DISPLAY_NUM" -screen 0 1100x1000x24 -nolisten tcp >/dev/null 2>&1 &
 XVFB_PID=$!
 trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
 sleep 1
@@ -35,3 +35,6 @@ shot 03-confirm        --screen confirm
 shot 04-writing        --screen writing --progress 0.62
 shot 05-done           --screen done
 shot 06-failed         --screen failed
+shot 07-dark-drive     --dark --screen drive
+shot 08-dark-writing   --dark --screen writing --progress 0.62
+shot 09-dark-done      --dark --screen done
