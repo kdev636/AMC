@@ -6,14 +6,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT_DIR="screenshots"
 DISPLAY_NUM="${DISPLAY_NUM:-:99}"
-WIDTH=960
-HEIGHT=840
+WIDTH=1040
+HEIGHT=680
 
 cargo build --release --quiet
 BIN="target/release/isoflash"
 mkdir -p "$OUT_DIR"
 
-Xvfb "$DISPLAY_NUM" -screen 0 1100x1000x24 -nolisten tcp >/dev/null 2>&1 &
+Xvfb "$DISPLAY_NUM" -screen 0 1200x800x24 -nolisten tcp >/dev/null 2>&1 &
 XVFB_PID=$!
 trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
 sleep 1
@@ -29,12 +29,12 @@ shot() {
     echo "wrote $OUT_DIR/$name.png"
 }
 
-shot 01-choose-image   --screen image
-shot 02-choose-drive   --screen drive
-shot 03-confirm        --screen confirm
-shot 04-writing        --screen writing --progress 0.62
-shot 05-done           --screen done
-shot 06-failed         --screen failed
-shot 07-dark-drive     --dark --screen drive
-shot 08-dark-writing   --dark --screen writing --progress 0.62
-shot 09-dark-done      --dark --screen done
+shot 01-idle            --screen idle
+shot 02-ready           --screen ready
+shot 03-confirm         --screen confirm
+shot 04-writing         --screen writing --progress 0.62
+shot 05-verify          --screen verify
+shot 06-done            --screen done
+shot 07-failed          --screen failed
+shot 08-light-ready     --light --screen ready
+shot 09-light-writing   --light --screen writing --progress 0.62

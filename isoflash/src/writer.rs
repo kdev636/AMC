@@ -327,6 +327,57 @@ pub fn write_image(
     Ok(WriteOutcome::Written)
 }
 
+/// Checks that a drive already holds the image, without writing anything.
+///
+/// The image is decoded and hashed, then the same number of bytes are read from the drive
+/// and hashed. The drive is opened read-only, so nothing on it can change.
+pub fn verify_image(
+    image: &Path,
+    device: &Path,
+    cancel: &AtomicBool,
+    tx: &Sender<Event>,
+) -> Result<WriteOutcome, String> {
+    let info = inspect_image(image)?;
+
+    let count = Arc::new(AtomicU64::new(0));
+    let mut source = open_source(image, info.compression, Arc::clone(&count))?;
+    let mut last_sent = 0u64;
+    let pass = copy_and_hash(&mut source, &mut io::sink(), cancel, |_| {
+        let read = count.load(Ordering::Relaxed).min(info.file_size);
+        if read - last_sent >= PROGRESS_STEP || read == info.file_size {
+            last_sent = read;
+            let _ = tx.send(Event::Checking { done: read, total: info.file_size });
+        }
+    })
+    .map_err(|e| format!("Reading the image failed: {e}"))?;
+    let (bytes, expected) = match pass {
+        Pass::Cancelled => return Ok(WriteOutcome::Cancelled),
+        Pass::Completed { bytes, sha256 } => (bytes, sha256),
+    };
+
+    let mut drive = File::open(device).map_err(|e| open_error(device, e))?;
+    let mut limited = (&mut drive).take(bytes);
+    let mut last_sent = 0u64;
+    let check = copy_and_hash(&mut limited, &mut io::sink(), cancel, |done| {
+        if done - last_sent >= PROGRESS_STEP || done == bytes {
+            last_sent = done;
+            let _ = tx.send(Event::Verifying { done, total: bytes });
+        }
+    })
+    .map_err(|e| format!("Reading {} failed: {e}", device.display()))?;
+
+    match check {
+        Pass::Cancelled => Ok(WriteOutcome::Cancelled),
+        Pass::Completed { bytes: read_back, sha256 } => {
+            if read_back == bytes && sha256 == expected {
+                Ok(WriteOutcome::Written)
+            } else {
+                Err("The drive does not match the image. Write the image to this drive again.".into())
+            }
+        }
+    }
+}
+
 /// Runs `write_image` and sends the closing event. Intended to be the thread body.
 pub fn run_job(
     image: &Path,
@@ -460,6 +511,27 @@ mod tests {
             assert_eq!(outcome, WriteOutcome::Written, "{image:?}");
             assert_eq!(&fs::read(&device).unwrap()[..data.len()], &data[..], "{image:?}");
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn verify_detects_a_damaged_drive() {
+        let dir = scratch("verify");
+        let image = dir.join("test.iso");
+        let device = dir.join("fake-device");
+        let data = sample_data();
+        fs::write(&image, &data).unwrap();
+        fs::write(&device, vec![0u8; data.len()]).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let cancel = AtomicBool::new(false);
+        write_image(&image, &device, &[], None, &cancel, &tx).unwrap();
+
+        assert_eq!(verify_image(&image, &device, &cancel, &tx).unwrap(), WriteOutcome::Written);
+
+        let mut bytes = fs::read(&device).unwrap();
+        bytes[1000] ^= 0xFF;
+        fs::write(&device, &bytes).unwrap();
+        assert!(verify_image(&image, &device, &cancel, &tx).unwrap_err().contains("does not match"));
         fs::remove_dir_all(&dir).unwrap();
     }
 

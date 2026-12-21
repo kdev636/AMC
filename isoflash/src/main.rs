@@ -8,6 +8,7 @@
 
 mod app;
 mod devices;
+mod recent;
 mod theme;
 mod writer;
 
@@ -23,20 +24,22 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("isoflash - write ISO images to USB drives\n\nOptions:\n  --demo               use sample drives\n  --dark               start in dark mode\n  --screen <name>      image | drive | confirm | writing | done | failed (with --demo)\n  --progress <0..1>    progress for --screen writing");
+        println!("isoflash - write ISO images to USB drives\n\nOptions:\n  --demo               use sample drives\n  --light              start in light mode (dark is the default)\n  --screen <name>      image | drive | confirm | writing | done | failed (with --demo)\n  --progress <0..1>    progress for --screen writing");
         return Ok(());
     }
 
     let demo = args.iter().any(|a| a == "--demo");
-    let dark = args.iter().any(|a| a == "--dark");
+    let light = args.iter().any(|a| a == "--light");
     let screen = arg_value(&args, "--screen");
     let progress = arg_value(&args, "--progress").and_then(|p| p.parse::<f32>().ok());
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("isoflash")
-            .with_inner_size([960.0, 840.0])
-            .with_min_inner_size([720.0, 640.0]),
+            .with_decorations(false)
+            .with_resizable(true)
+            .with_inner_size([1040.0, 680.0])
+            .with_min_inner_size([900.0, 600.0]),
         ..Default::default()
     };
 
@@ -44,7 +47,7 @@ fn main() -> eframe::Result {
         "isoflash",
         options,
         Box::new(move |cc| {
-            theme::set_dark(dark);
+            theme::set_dark(!light);
             theme::apply(&cc.egui_ctx);
             Ok(Box::new(app::App::new(demo, screen.as_deref(), progress)))
         }),
