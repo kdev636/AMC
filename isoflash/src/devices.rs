@@ -24,6 +24,9 @@ pub struct Drive {
     pub mountpoints: Vec<String>,
 }
 
+/// Drives larger than this are hidden by default (a safety guard against picking a big disk by mistake).
+pub const LARGE_DRIVE_BYTES: u64 = 128_000_000_000;
+
 /// Mount points that mean "this disk holds the running system".
 const SYSTEM_PREFIXES: &[&str] = &["/boot", "/efi", "/usr", "/var", "/etc", "/home", "/opt", "/root"];
 
@@ -150,6 +153,18 @@ pub fn list_candidates() -> Result<Vec<Drive>, String> {
 /// Sample drives used by `--demo` so the interface can be shown without hardware.
 pub fn demo_drives() -> Vec<Drive> {
     vec![
+        Drive {
+            name: "sdd".into(),
+            path: "/dev/sdd".into(),
+            vendor: "Samsung".into(),
+            model: "Portable SSD T7".into(),
+            size: 1_000_204_886_016,
+            transport: "usb".into(),
+            removable: false,
+            hotplug: true,
+            read_only: false,
+            mountpoints: vec![],
+        },
         Drive {
             name: "sdb".into(),
             path: "/dev/sdb".into(),

@@ -35,11 +35,19 @@ impl Step {
     }
 }
 
+/// What the writer is doing right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Checking,
+    Writing,
+    Verifying,
+}
+
 /// A running write (or a fake one in demo mode).
 struct Job {
     rx: Option<Receiver<Event>>,
     cancel: Arc<AtomicBool>,
-    verifying: bool,
+    phase: Phase,
     done: u64,
     total: u64,
     started: Instant,
@@ -53,6 +61,11 @@ pub struct App {
     image_path: String,
     image_size: Option<u64>,
     image_error: Option<String>,
+    compression: Option<writer::Compression>,
+    expected_sha256: String,
+    checksum_autofilled: bool,
+    checksum_checked: bool,
+    show_large: bool,
 
     drives: Vec<Drive>,
     drives_error: Option<String>,
@@ -76,6 +89,11 @@ impl App {
             image_path: String::new(),
             image_size: None,
             image_error: None,
+            compression: None,
+            expected_sha256: String::new(),
+            checksum_autofilled: false,
+            checksum_checked: false,
+            show_large: false,
             drives: Vec::new(),
             drives_error: None,
             selected: None,
@@ -108,7 +126,7 @@ impl App {
                 app.job = Some(Job {
                     rx: None,
                     cancel: Arc::new(AtomicBool::new(false)),
-                    verifying: false,
+                    phase: Phase::Writing,
                     done: (total as f64 * fraction as f64) as u64,
                     total,
                     started: Instant::now() - Duration::from_secs(40),
@@ -149,13 +167,22 @@ impl App {
 
     fn set_image(&mut self, path: PathBuf) {
         self.image_path = path.display().to_string();
-        match writer::validate_image(&path) {
-            Ok(size) => {
-                self.image_size = Some(size);
+        self.checksum_autofilled = false;
+        match writer::inspect_image(&path) {
+            Ok(info) => {
+                self.image_size = Some(info.file_size);
+                self.compression = Some(info.compression);
                 self.image_error = None;
+                if self.expected_sha256.trim().is_empty() {
+                    if let Some(sum) = writer::find_sidecar_checksum(&path) {
+                        self.expected_sha256 = sum;
+                        self.checksum_autofilled = true;
+                    }
+                }
             }
             Err(e) => {
                 self.image_size = None;
+                self.compression = None;
                 self.image_error = Some(e);
             }
         }
@@ -183,14 +210,16 @@ impl App {
         let device = PathBuf::from(&drive.path);
         let mountpoints = drive.mountpoints.clone();
         let cancel_for_thread = Arc::clone(&cancel);
+        let expected = writer::normalize_sha256(&self.expected_sha256).ok().flatten();
+        self.checksum_checked = expected.is_some();
         std::thread::spawn(move || {
-            writer::run_job(&image, &device, &mountpoints, &cancel_for_thread, tx);
+            writer::run_job(&image, &device, &mountpoints, expected, &cancel_for_thread, tx);
         });
 
         self.job = Some(Job {
             rx: Some(rx),
             cancel,
-            verifying: false,
+            phase: Phase::Writing,
             done: 0,
             total: image_size,
             started: Instant::now(),
@@ -212,13 +241,18 @@ impl App {
         let mut finished: Option<Result<(), String>> = None;
         loop {
             match rx.try_recv() {
+                Ok(Event::Checking { done, total }) => {
+                    job.phase = Phase::Checking;
+                    job.done = done;
+                    job.total = total;
+                }
                 Ok(Event::Writing { done, total }) => {
-                    job.verifying = false;
+                    job.phase = Phase::Writing;
                     job.done = done;
                     job.total = total;
                 }
                 Ok(Event::Verifying { done, total }) => {
-                    job.verifying = true;
+                    job.phase = Phase::Verifying;
                     job.done = done;
                     job.total = total;
                 }
@@ -254,6 +288,10 @@ impl App {
     fn reset(&mut self) {
         self.step = Step::Image;
         self.image_path.clear();
+        self.expected_sha256.clear();
+        self.checksum_autofilled = false;
+        self.checksum_checked = false;
+        self.compression = None;
         self.image_size = None;
         self.image_error = None;
         self.selected = None;
@@ -344,8 +382,10 @@ impl App {
 
     fn image_screen(&mut self, ui: &mut egui::Ui) {
         ui.label(t::heading("Choose a disk image"));
-        ui.label(t::body("Pick the .iso file you downloaded. Nothing is changed yet."));
+        ui.label(t::body("Pick a .iso or .img, or a compressed .gz, .xz or .zst file. Nothing is changed yet."));
         ui.add_space(8.0);
+
+        let checksum_ok = writer::normalize_sha256(&self.expected_sha256).is_ok();
 
         t::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -360,7 +400,7 @@ impl App {
                 );
                 if ui.add(t::outlined_button("Browse…")).clicked() {
                     if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Disk images", &["iso", "img"])
+                        .add_filter("Disk images", &["iso", "img", "gz", "xz", "zst"])
                         .pick_file()
                     {
                         self.set_image(path);
@@ -376,6 +416,7 @@ impl App {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
+                let format = self.compression.map(|c| c.label()).unwrap_or("Disk image");
                 egui::Frame::new()
                     .fill(t::BLUE_CONTAINER)
                     .corner_radius(12)
@@ -385,16 +426,34 @@ impl App {
                             disc_icon(ui);
                             ui.vertical(|ui| {
                                 ui.label(RichText::new(name).size(16.0).family(t::medium()).color(t::TEXT));
-                                ui.label(t::caption(&format!("{} · ready to write", human_size(size))));
+                                ui.label(t::caption(&format!("{} · {} · ready to write", human_size(size), format)));
                             });
                         });
                     });
+            }
+
+            ui.add_space(14.0);
+            ui.label(RichText::new("Expected SHA-256 (optional)").size(13.0).color(t::TEXT_MUTED));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.expected_sha256)
+                    .hint_text("Paste the checksum from the download page")
+                    .desired_width(f32::INFINITY)
+                    .margin(egui::Margin::symmetric(12, 10)),
+            );
+            if self.checksum_autofilled {
+                ui.label(t::caption("Filled in from the checksum file published next to this image."));
+            } else if !checksum_ok {
+                ui.label(RichText::new("A SHA-256 checksum is 64 letters and digits (0-9, a-f).").size(13.0).color(t::RED));
+            } else if self.expected_sha256.trim().is_empty() {
+                ui.label(t::caption("If you add one, the download is checked before anything is written."));
+            } else {
+                ui.label(t::caption("The download will be checked against this checksum before writing."));
             }
         });
 
         ui.add_space(12.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let can_next = self.image_size.is_some();
+            let can_next = self.image_size.is_some() && checksum_ok;
             if ui.add_enabled(can_next, t::primary_button("Next")).clicked() {
                 self.step = Step::Drive;
                 if !self.demo {
@@ -423,8 +482,14 @@ impl App {
             });
         }
 
-        let drives = self.drives.clone();
-        for drive in &drives {
+        let visible: Vec<Drive> = self
+            .drives
+            .iter()
+            .filter(|d| self.show_large || d.size <= devices::LARGE_DRIVE_BYTES)
+            .cloned()
+            .collect();
+        let hidden = self.drives.len() - visible.len();
+        for drive in &visible {
             let selected = self.selected.as_deref() == Some(drive.path.as_str());
             let (stroke_color, fill) = if selected {
                 (t::BLUE, t::BLUE_CONTAINER)
@@ -466,6 +531,11 @@ impl App {
             ui.add_space(4.0);
         }
 
+        ui.add_space(8.0);
+        ui.checkbox(
+            &mut self.show_large,
+            format!("Show drives over {} ({hidden} hidden)", human_size(devices::LARGE_DRIVE_BYTES)),
+        );
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             if ui.add(t::outlined_button("Back")).clicked() {
@@ -555,7 +625,7 @@ impl App {
                         self.job = Some(Job {
                             rx: None,
                             cancel: Arc::new(AtomicBool::new(false)),
-                            verifying: false,
+                            phase: Phase::Writing,
                             done: 0,
                             total: self.image_size.unwrap_or(1),
                             started: Instant::now(),
@@ -576,16 +646,20 @@ impl App {
         let speed = job.done as f64 / elapsed;
         let remaining = job.total.saturating_sub(job.done);
         let eta = if speed > 0.0 { Some(remaining as f64 / speed) } else { None };
-        let verifying = job.verifying;
+        let phase = job.phase;
         let done = job.done;
         let total = job.total;
 
-        ui.label(t::heading(if verifying { "Verifying the drive" } else { "Writing image" }));
-        ui.label(t::body(if verifying {
-            "Reading the drive back to make sure it matches the image."
-        } else {
-            "Keep the drive plugged in until the process finishes."
-        }));
+        let (title, subtitle) = match phase {
+            Phase::Checking => (
+                "Checking the download",
+                "Making sure the file matches the checksum before anything is written.",
+            ),
+            Phase::Writing => ("Writing image", "Keep the drive plugged in until the process finishes."),
+            Phase::Verifying => ("Verifying the drive", "Reading the drive back to make sure it matches the image."),
+        };
+        ui.label(t::heading(title));
+        ui.label(t::body(subtitle));
         ui.add_space(8.0);
 
         t::card().show(ui, |ui| {
@@ -625,7 +699,7 @@ impl App {
 
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            let cancel_enabled = !verifying;
+            let cancel_enabled = phase != Phase::Verifying;
             if ui.add_enabled(cancel_enabled, t::outlined_button("Cancel")).clicked() {
                 self.cancel_write();
             }
@@ -641,7 +715,11 @@ impl App {
                     check_icon(ui);
                     ui.add_space(12.0);
                     ui.label(t::heading("Your drive is ready"));
-                    ui.label(t::body("The image was written and verified. You can unplug the drive now."));
+                    ui.label(t::body(if self.checksum_checked {
+                "The download's checksum matched, the image was written, and the drive was read back and verified."
+            } else {
+                "The image was written and verified. You can unplug the drive now."
+            }));
                 });
             }
             Err(message) => {

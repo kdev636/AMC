@@ -5,6 +5,9 @@ edition = "2024"
 
 [dependencies]
 eframe = "0.38.1"
+flate2 = "1.1.11"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
+xz2 = "0.1.7"
+zstd = "0.14.5"

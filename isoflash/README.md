@@ -12,16 +12,17 @@ Written in Rust with [egui](https://github.com/emilk/egui) (no GTK or other syst
 
 ## Flow
 
-1. **Image**: choose a `.iso` or `.img` file.
-2. **Drive**: pick a removable USB drive. The system disk is never listed.
+1. **Image**: choose a `.iso` or `.img` file, or a compressed `.gz`, `.xz` or `.zst` file. Optionally paste the expected SHA-256; a `<image>.sha256` or `SHA256SUMS` file next to the image fills it in automatically.
+2. **Drive**: pick a removable USB drive. The system disk is never listed. Drives over 128 GB are hidden until you tick the box.
 3. **Confirm**: review the summary and type the drive name (for example `sdb`) to confirm.
-4. **Write**: the image is streamed to the drive and read back to verify it with SHA-256.
+4. **Write**: the download is checked against the expected SHA-256 (if given) before anything is written. The image is then streamed to the drive and read back to verify it.
 
 ## Safety
 
 - Only USB/removable disks are offered. Any disk that hosts `/`, `/boot`, `/home`, `/usr`, `/var` or swap is refused.
 - The drive must be at least as large as the image.
 - Erasing requires typing the drive name.
+- With an expected checksum, a damaged or substituted download is rejected before the drive is touched.
 - Partitions are unmounted before writing, and the drive is ejected at the end.
 
 ## Build and run
@@ -46,6 +47,7 @@ cargo run -- --demo --screen writing --progress 0.62
 ## Design notes
 
 - Design: `../docs/superpowers/specs/2026-12-21-isoflash-design.md`
+- Competitive analysis: `../docs/research/usb-writer-competitive-analysis.md`
 - Visual language is Material-style (Google Blue, red, yellow, green accents, Roboto). The app carries no Google logo or trademarks.
 - Roboto is bundled from `assets/` under the Apache License 2.0 (`assets/ROBOTO-LICENSE.txt`).
 
