@@ -1,0 +1,50 @@
+//! isoflash: write a Linux ISO image to a USB drive, with a friendly graphical interface.
+//!
+//! Usage:
+//!   isoflash                         start the app
+//!   isoflash --demo                  start with sample drives (no hardware needed)
+//!   isoflash --demo --screen writing --progress 0.62
+//!                                    open a specific screen (used for screenshots)
+
+mod app;
+mod devices;
+mod theme;
+mod writer;
+
+use eframe::egui;
+
+fn arg_value(args: &[String], name: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+}
+
+fn main() -> eframe::Result {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("isoflash - write ISO images to USB drives\n\nOptions:\n  --demo               use sample drives\n  --screen <name>      image | drive | confirm | writing | done | failed (with --demo)\n  --progress <0..1>    progress for --screen writing");
+        return Ok(());
+    }
+
+    let demo = args.iter().any(|a| a == "--demo");
+    let screen = arg_value(&args, "--screen");
+    let progress = arg_value(&args, "--progress").and_then(|p| p.parse::<f32>().ok());
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("isoflash")
+            .with_inner_size([960.0, 800.0])
+            .with_min_inner_size([720.0, 640.0]),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "isoflash",
+        options,
+        Box::new(move |cc| {
+            theme::apply(&cc.egui_ctx);
+            Ok(Box::new(app::App::new(demo, screen.as_deref(), progress)))
+        }),
+    )
+}

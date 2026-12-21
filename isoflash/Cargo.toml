@@ -1,0 +1,10 @@
+[package]
+name = "isoflash"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = "0.38.1"
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"

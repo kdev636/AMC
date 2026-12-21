@@ -1,0 +1,58 @@
+# isoflash
+
+Write a Linux `.iso` image to a USB drive, with a clean four-step graphical interface.
+Written in Rust with [egui](https://github.com/emilk/egui) (no GTK or other system UI libraries).
+
+![Choose an image](screenshots/01-choose-image.png)
+![Choose a drive](screenshots/02-choose-drive.png)
+![Confirm](screenshots/03-confirm.png)
+![Writing](screenshots/04-writing.png)
+![Done](screenshots/05-done.png)
+![Failed](screenshots/06-failed.png)
+
+## Flow
+
+1. **Image**: choose a `.iso` or `.img` file.
+2. **Drive**: pick a removable USB drive. The system disk is never listed.
+3. **Confirm**: review the summary and type the drive name (for example `sdb`) to confirm.
+4. **Write**: the image is streamed to the drive and read back to verify it with SHA-256.
+
+## Safety
+
+- Only USB/removable disks are offered. Any disk that hosts `/`, `/boot`, `/home`, `/usr`, `/var` or swap is refused.
+- The drive must be at least as large as the image.
+- Erasing requires typing the drive name.
+- Partitions are unmounted before writing, and the drive is ejected at the end.
+
+## Build and run
+
+```sh
+cargo run --release                 # needs administrator rights to write to a drive
+sudo ./target/release/isoflash      # typical use
+```
+
+Linux only. On Debian/Ubuntu the runtime may need `libxkbcommon-x11-0 libegl1 libgl1`.
+
+## Demo mode and screenshots
+
+`--demo` uses sample drives so the interface can be explored without hardware:
+
+```sh
+cargo run -- --demo --screen writing --progress 0.62
+```
+
+`scripts/screenshots.sh` regenerates every PNG in `screenshots/` on a virtual X display (needs `Xvfb` and ImageMagick's `import`).
+
+## Design notes
+
+- Design: `../docs/superpowers/specs/2026-12-21-isoflash-design.md`
+- Visual language is Material-style (Google Blue, red, yellow, green accents, Roboto). The app carries no Google logo or trademarks.
+- Roboto is bundled from `assets/` under the Apache License 2.0 (`assets/ROBOTO-LICENSE.txt`).
+
+## Tests
+
+```sh
+cargo test
+```
+
+Unit tests cover lsblk parsing, the system-disk filter, size checks, hashing, cancellation and a write-and-verify round trip against a regular file.
